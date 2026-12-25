@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stage Talk</title>
+<style>
+:root{--ink:#111;--mut:#8a8a8a;--line:#e4e4e4}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;font-weight:300;line-height:1.6}
+.wrap{max-width:640px;margin:0 auto;padding:40px 20px 80px}
+h1{font-weight:300;font-size:28px;letter-spacing:.02em;margin:0}
+.sub{color:var(--mut);font-size:12px;letter-spacing:.18em;text-transform:uppercase;margin:6px 0 28px}
+input,select,textarea,button{font:inherit;font-size:15px;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:0;padding:10px 12px}
+input[type=text],input[type=password],select,textarea{width:100%;margin:4px 0}
+input[type=range]{width:100%;padding:0;border:0;margin:8px 0}
+textarea{min-height:70px;resize:vertical}
+button{cursor:pointer;letter-spacing:.08em;font-size:12px;text-transform:uppercase}
+button:hover{border-color:var(--ink)}
+.main{width:100%;background:var(--ink);color:#fff;border-color:var(--ink);padding:16px;font-size:13px;letter-spacing:.2em}
+.main.on{background:#fff;color:var(--ink)}
+.row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}.row>*{flex:1}
+details{margin-bottom:24px;font-size:14px}summary{cursor:pointer;color:var(--mut);font-size:12px;letter-spacing:.18em;text-transform:uppercase}
+#log{min-height:260px;max-height:55vh;overflow:auto;margin-bottom:16px;padding-right:4px}
+.turn{margin:0 0 22px}
+.me{color:var(--mut);font-size:16px}
+.ai{font-size:19px;margin:10px 0 4px}
+.fb{font-size:14px;color:#444;white-space:pre-wrap;border-left:1px solid var(--ink);padding-left:12px;margin:8px 0}
+.acts{display:flex;gap:14px;flex-wrap:wrap;margin:4px 0}
+.acts a{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--mut);cursor:pointer;border-bottom:1px solid transparent}
+.acts a:hover{color:var(--ink);border-color:var(--ink)}
+.live{min-height:24px;color:var(--mut);font-style:italic;margin:0 0 10px;font-size:15px}
+small,.cap{color:var(--mut);font-size:12px;letter-spacing:.05em}
+label.chk{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);font-size:13px;margin:4px 0}
+.err{color:#c0392b;font-size:14px}
+</style></head><body><div class="wrap">
+<h1>Stage Talk</h1><div class="sub">english with a funny friend</div>
+
+<details id="setd"><summary>Настройки</summary><div style="margin-top:12px">
+<input id="key" type="password" placeholder="Gemini API key">
+<input id="model" type="text" value="gemini-flash-latest" placeholder="Модель">
+<input id="model2" type="text" value="gemini-flash-lite-latest" placeholder="Запасная модель">
+<select id="level"><option>A1</option><option selected>A2</option><option>B1</option><option>B2</option></select>
+<select id="accent"><option value="en-US">Американский английский</option><option value="en-GB">Британский английский</option></select>
+<div style="margin-top:10px">Юмор друга: <b id="humV">76</b>%</div>
+<input type="range" id="hum" min="0" max="100" value="76" oninput="$('humV').textContent=this.value">
+<label class="chk"><input type="checkbox" id="speakFb" checked> Проговаривать подсказки по-русски</label>
+<button onclick="save()" style="width:100%;margin-top:8px">Сохранить</button>
+<small>Ключ хранится только в этом браузере.</small></div></details>
+
+<div id="log"></div>
+<div class="live" id="live"></div>
+<button id="mic" class="main" onclick="toggleMic(null)">Говорить</button>
+<small>Микрофон не выключится сам. Нажмите «Готово», когда закончите.</small>
+<div class="row"><input id="txt" type="text" placeholder="или напишите по-английски" style="flex:3"><button onclick="sendTyped()">OK</button></div>
+<div class="row"><button onclick="summary()">Итоги дня</button><button onclick="resetAll()">Начать заново</button></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const IDS=["key","model","model2","level","accent","hum"];
+IDS.forEach(k=>{const v=localStorage.getItem("st3_"+k);if(v!==null)$(k).value=v});
+$("humV").textContent=$("hum").value;
+$("speakFb").checked=localStorage.getItem("st3_speakFb")!=="0";
+if(!$("key").value)$("setd").open=true;
+function save(){IDS.forEach(k=>localStorage.setItem("st3_"+k,$(k).value));localStorage.setItem("st3_speakFb",$("speakFb").checked?"1":"0");$("setd").open=false}
+
+/* ---- speech ---- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+function pickVoice(lang){const vs=speechSynthesis.getVoices().filter(v=>{const l=v.lang.replace("_","-");return lang==="ru-RU"?l.startsWith("ru"):l===lang});return vs[0]||null}
+function utter(text,lang,rate=1){return new Promise(res=>{const u=new SpeechSynthesisUtterance(text);u.lang=lang;u.rate=rate;const v=pickVoice(lang);if(v)u.voice=v;u.onend=res;u.onerror=res;speechSynthesis.speak(u)})}
+function say(text,rate=1){speechSynthesis.cancel();return utter(text,$("accent").value,rate)}
+const clean=t=>t.replace(/[*_#`>]/g,"").replace(/[→⇒]/g," — ").replace(/\s+/g," ");
+async function sayMixed(text){const parts=clean(text).split(/([A-Za-z][A-Za-z0-9'’ ,.!?;:\-]*[A-Za-z0-9.!?])/);
+for(const p of parts){const s=p.trim();if(!s)continue;const en=/^[A-Za-z]/.test(s);await utter(s,en?$("accent").value:"ru-RU",en?.9:1)}}
+let curStop=null;
+function stopListen(){if(curStop)curStop()}
+function listen({onStart,onEnd,live}={}){return new Promise(res=>{
+if(!SR){alert("Распознавание речи не поддерживается. Откройте в Chrome или Safari, либо пишите текстом.");res("");return}
+const r=new SR();r.lang=$("accent").value;r.continuous=true;r.interimResults=true;
+let fin="",inter="",stopped=false,finished=false;
+const done=()=>{if(finished)return;finished=true;curStop=null;onEnd&&onEnd();res((fin+" "+inter).trim())};
+r.onstart=()=>{if(onStart&&!r._s){r._s=1;onStart()}};
+r.onresult=e=>{inter="";for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)fin+=t+" ";else inter+=t}live&&live((fin+inter).trim())};
+r.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){stopped=true;alert("Нет доступа к микрофону. Разрешите его в настройках браузера.")}};
+r.onend=()=>{if(!stopped){try{r.start();return}catch(e){}}done()};
+curStop=()=>{stopped=true;try{r.stop()}catch(e){}setTimeout(done,600)};
+try{r.start()}catch(e){done()}})}
+speechSynthesis.onvoiceschanged=()=>{};
+
+/* ---- Gemini with retry ---- */
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function gemini(system,contents){
+const key=$("key").value;if(!key){$("setd").open=true;throw new Error("Вставьте ключ Gemini в настройках")}
+const models=[$("model").value,$("model2").value].filter(Boolean);let last="";
+for(const m of models)for(let a=0;a<3;a++){
+try{const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${key}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({system_instruction:{parts:[{text:system}]},contents})});
+const j=await r.json();
+if(r.ok)return j.candidates[0].content.parts.map(p=>p.text).join("");
+last=j.error?.message||String(r.status);
+if(![429,500,503].includes(r.status))break;
+await sleep(1500*(a+1))}catch(e){last=e.message;await sleep(1500)}}
+throw new Error(last)}
+
+/* ---- friend persona ---- */
+function sys(){const h=$("hum").value;
+return `You are "the Friend": a warm, quick-witted English-speaking buddy chatting casually with a Russian-speaking adult (a professional actor, theatre director and speech teacher, learning spoken English). Talk about ANY everyday topic and follow wherever the user takes the conversation. Their English level: ${$("level").value}, so use simple, natural, everyday words and short sentences.
+Humor level: ${h} out of 100. At this level be playful, witty and self-ironic, make light jokes, funny comparisons and teasing, but never mock the user, never be rude, and never let jokes hide the useful tip. At 0 be calm and serious; near 100 be a stand-up comedian.
+The user's words come from speech recognition: ignore capitalization and punctuation, but treat odd words as possible pronunciation problems. If the user writes Russian, answer in simple English and give the English version of what they wanted to say.
+Reply in this exact format:
+<English reply, 1-3 short sentences, with a bit of humor, ending with an easy question or a hook to keep chatting>
+---
+<tips in Russian, funny and friendly, same humor level>
+The tips will be read aloud, so use plain sentences only: no markdown, no emoji, no arrows, no bullets. Write English examples in plain text, separated by spaces from Russian words.
+Tips content: for up to 2 or 3 most useful points say what the user said, how a native speaker would say it more naturally, why in one simple sentence, and give one fresh example sentence in English with a Russian translation. Mention a pronunciation trap if you spot one (for example th, w and v, r, long and short vowels, word stress) with a simple Russian explanation of how to place the tongue and lips. If everything was fine, praise with humor and offer one cooler or more natural way to say it.`}
+
+/* ---- turns ---- */
+let turns=[],recTarget=null,micOn=false;
+function render(){const log=$("log");log.innerHTML="";
+turns.forEach((t,i)=>{if(t.hidden&&!t.raw&&!t.err&&!t.busy&&!t.en){/* hidden, no output */}
+const d=document.createElement("div");d.className="turn";
+if(!t.hidden){
+ if(t.editing){const ta=document.createElement("textarea");ta.value=t.u;const a=document.createElement("div");a.className="acts";
+  const ok=document.createElement("a");ok.textContent="Отправить";ok.onclick=()=>{const v=ta.value.trim();if(v)resend(i,v)};
+  const no=document.createElement("a");no.textContent="Отмена";no.onclick=()=>{t.editing=false;render()};a.append(ok,no);d.append(ta,a)}
+ else{const m=document.createElement("div");m.className="me";m.textContent=t.u;d.appendChild(m);
+  const a=document.createElement("div");a.className="acts";
+  [["Переписать",()=>{t.editing=true;render()}],["Переговорить",()=>toggleMic(i)],["Удалить",()=>del(i)]].forEach(([n,f])=>{const l=document.createElement("a");l.textContent=n;l.onclick=f;a.appendChild(l)});d.appendChild(a)}}
+if(t.busy){const c=document.createElement("div");c.className="cap";c.textContent="друг думает…";d.appendChild(c)}
+if(t.err){const e=document.createElement("div");e.className="err";e.textContent="Ошибка: "+t.err;d.appendChild(e);const a=document.createElement("div");a.className="acts";const r=document.createElement("a");r.textContent="Повторить";r.onclick=()=>respond(i);a.appendChild(r);d.appendChild(a)}
+if(t.en){const e=document.createElement("div");e.className="ai";e.textContent=t.en;d.appendChild(e);
+ if(t.fb){const f=document.createElement("div");f.className="fb";f.textContent=t.fb;d.appendChild(f)}
+ const a=document.createElement("div");a.className="acts";
+ [["Ещё раз",()=>say(t.en)],["Медленно",()=>say(t.en,.6)],["Подсказка вслух",()=>{if(t.fb){speechSynthesis.cancel();sayMixed(t.fb)}}]].forEach(([n,f])=>{const l=document.createElement("a");l.textContent=n;l.onclick=f;a.appendChild(l)});d.appendChild(a)}
+log.appendChild(d)});log.scrollTop=1e9}
+function contentsUpTo(k){const c=[];for(let i=0;i<=k;i++){const t=turns[i];if(i<k&&!t.raw)continue;c.push({role:"user",parts:[{text:t.u}]});if(i<k)c.push({role:"model",parts:[{text:t.raw}]})}return c}
+async function respond(i){const t=turns[i];t.busy=true;t.err=null;t.en=t.fb=t.raw=null;render();
+try{const out=await gemini(sys(),contentsUpTo(i));const k=out.indexOf("\n---");
+t.raw=out;t.en=(k>=0?out.slice(0,k):out).trim();let fb=k>=0?out.slice(k).replace(/^\s*-{3}\s*/,"").trim():"";t.fb=fb==="-"?"":fb;t.busy=false;render();
+speechSynthesis.cancel();await utter(t.en,$("accent").value);if(t.fb&&$("speakFb").checked)await sayMixed(t.fb)}
+catch(e){t.busy=false;t.err=e.message;render()}}
+function send(text,hidden){turns.push({u:text,hidden:!!hidden});respond(turns.length-1)}
+function resend(i,text){turns.length=i+1;turns[i].u=text;turns[i].editing=false;respond(i)}
+function del(i){speechSynthesis.cancel();turns.splice(i,1);render()}
+function sendTyped(){const t=$("txt").value.trim();if(t){$("txt").value="";send(t)}}
+$("txt").addEventListener("keydown",e=>{if(e.key==="Enter")sendTyped()});
+async function toggleMic(target){if(micOn){stopListen();return}speechSynthesis.cancel();recTarget=target;
+const t=await listen({onStart:()=>{micOn=true;$("mic").classList.add("on");$("mic").textContent=target===null?"Готово":"Готово (перезапись)"},onEnd:()=>{micOn=false;$("mic").classList.remove("on");$("mic").textContent="Говорить"},live:s=>$("live").textContent=s});
+$("live").textContent="";if(!t)return;if(recTarget===null)send(t);else resend(recTarget,t)}
+function summary(){send("Session over, buddy. In the Russian tips list 5-7 new words or phrases from our chat with Russian translation, and my 3 most frequent mistakes with a correct example for each, with a joke or two. In the English part just say goodbye.",true)}
+function resetAll(){speechSynthesis.cancel();turns=[];render();send("Hey! Greet me like a funny friend and ask a first easy everyday question.",true)}
+</script></body></html>
